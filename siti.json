@@ -4,6 +4,7 @@
     {"nome": "Prova (addiplatform)", "chiave": "prova", "indirizzo": "https://addiplatform.autuoridesign.com", "orologi": {"posta": 20}},
     {"nome": "Euromarmi Ferrara", "chiave": "euromarmi", "indirizzo": "https://euromarmiferrara.autuoridesign.com", "orologi": {}},
     {"nome": "Cultura Digitale", "chiave": "cultura", "indirizzo": "https://culturadigitale.live", "orologi": {"avvisi": 20}},
-    {"nome": "Top Color", "chiave": "topcolor", "indirizzo": "https://colori.topcolorstore.com", "orologi": {}}
+    {"nome": "Top Color", "chiave": "topcolor", "indirizzo": "https://colori.topcolorstore.com", "orologi": {}},
+    {"nome": "Giuseppe Noschese", "chiave": "noschese", "indirizzo": "https://giuseppenoschese.com", "orologi": {"posta": 20}}
   ]
 }
