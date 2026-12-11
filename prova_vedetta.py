@@ -7,7 +7,7 @@ vedetta.py VERO in un processo a parte, e guarda cosa ha chiesto al GitHub finto
   1 tutto a posto (un sito aperto, uno chiuso con la password): nessun avviso
   2 un sito che rifiuta la connessione: un avviso, col nome, il perché, i tentativi, la chiamata a Marco, il segno
   3 lo stesso giro di nuovo: niente di nuovo (né avviso né commento)
-  4 il sito torna su: «tornato a posto» e l'avviso chiuso, con l'etichetta «risolto»
+  4 il sito torna su: la riga «a posto» nel testo, nessuna email; dopo 4 ore di fila chiuso con «risolto», in una scrittura sola
   5 la prima pagina in errore (500)            6 un 403 che NON è la pagina della password: giù
   7 stato.php dice che il database non risponde 8 il sito che non risponde in tempo
   9 un singhiozzo (il primo tentativo cade, il secondo no): nessun avviso, ma il secondo tentativo c'è stato
@@ -27,6 +27,7 @@ vedetta.py VERO in un processo a parte, e guarda cosa ha chiesto al GitHub finto
  29 l'elenco di GitHub arriva vuoto (il guasto del 22/10/26): gli avvisi si leggono col numero, nessun doppione
  30 l'elenco coi buchi e un numero cancellato: si trovano lo stesso
  31 l'elenco vuoto e la lettura col numero che non risponde: nessun avviso nuovo, il giro resta verde
+ 32 va e viene (Top Color, 9-11/12/26): un avviso solo; la riga «a posto» si scrive e si cancella senza email
 
   python3 prova_vedetta.py            le prove (~15 s)
   python3 prova_vedetta.py --morsi    ogni rottura di vedetta.py deve far diventare rosso il caso che la deve vedere
@@ -52,10 +53,10 @@ CHIUSA = '<!DOCTYPE html><html><body class="addi-privato"><form>password</form><
 APERTA = '<!DOCTYPE html><html><body class="bt-theme">ciao</body></html>'
 
 
-def oggi_alle(h):
-    """Oggi all'ora h di Roma (le prove vedono gli avvisi «di adesso» come fatti poco prima di quell'ora)."""
+def oggi_alle(h, m=0):
+    """Oggi alle h e m minuti di Roma (le prove vedono gli avvisi «di adesso» come fatti poco prima di quell'ora)."""
     from zoneinfo import ZoneInfo
-    return datetime.datetime.now(ZoneInfo('Europe/Rome')).replace(hour=h, minute=0, second=0, microsecond=0).isoformat()
+    return datetime.datetime.now(ZoneInfo('Europe/Rome')).replace(hour=h, minute=m, second=0, microsecond=0).isoformat()
 
 
 def ora(s=0):
@@ -127,6 +128,7 @@ class Finto(http.server.BaseHTTPRequestHandler):
                 a['commenti'].append(dati['body']); a['updated_at'] = ora()
                 return self.rispondi(201, {'id': 1}, 'application/json')
             if metodo == 'PATCH':
+                if 'body' in dati: a['body'] = dati['body']
                 if 'state' in dati:
                     a['state'] = dati['state']; a['closed_at'] = ora() if dati['state'] == 'closed' else None
                 if 'labels' in dati: a['labels'] = [{'name': l} for l in dati['labels']]
@@ -201,6 +203,7 @@ def casi():
     prova('2 il perché e i tentativi', 'rifiuta la connessione' in a.get('body', '') and '3 tentativi' in a.get('body', ''), a.get('body'))
     prova('2 chiama Marco (così l\'email arriva) e porta il segno', '@autuoridesign' in a.get('body', '') and '<!-- vedetta:a:sito -->' in a.get('body', ''), a.get('body'))
     prova('2 con l\'etichetta vedetta', [l['name'] for l in a.get('labels', [])] == ['vedetta'], a.get('labels'))
+    prova('2 dice che si chiude da solo dopo 4 ore di fila a posto', 'a posto da 4 ore di fila' in a.get('body', ''), a.get('body'))
     letture = [p for m, p, _ in CHIAMATE if m == 'GET' and re.match(r'^/gh/repos/o/r/issues/\d+$', p)]
     prova('2 prima di aprirlo, una lettura sola col numero (il primo che non c\'è)', letture == ['/gh/repos/o/r/issues/1'], letture)
 
@@ -208,12 +211,18 @@ def casi():
     c, u = giro([('a', 'Alfa', {'avvisi': 20}, True), B])
     prova('3 ancora giù: niente di nuovo (né avviso né commento)', c == 0 and not scritte() and len(AVVISI) == 1, (scritte(), u))
 
-    # 4 torna su
+    # 4 torna su: nessuna email subito; da quando è a posto lo dice il testo, e dopo 4 ore di fila si chiude (un'email sola)
     sito('a')
     c, u = giro([A, B])
     a = AVVISI[0]
-    prova('4 tornato su: «tornato a posto» e avviso chiuso con «risolto»', a['state'] == 'closed' and any('Tornato a posto' in x for x in a['commenti'])
-          and {l['name'] for l in a['labels']} == {'vedetta', 'risolto'}, (a, u))
+    prova('4 tornato su: l\'avviso resta aperto, il testo dice da quando è a posto, nessun commento (nessuna email)',
+          a['state'] == 'open' and 'A posto dalle 12:00' in a['body'] and not a['commenti'] and len(scritte()) == 1, (a, scritte(), u))
+    c, u = giro([A, B], ora_=oggi_alle(15))
+    prova('4 a posto da 3 ore: ancora aperto, niente scritture', a['state'] == 'open' and not scritte(), (a, scritte(), u))
+    c, u = giro([A, B], ora_=oggi_alle(16))
+    prova('4 a posto da 4 ore di fila: chiuso con «risolto» in una scrittura sola (un\'email), senza commenti',
+          a['state'] == 'closed' and {l['name'] for l in a['labels']} == {'vedetta', 'risolto'} and not a['commenti']
+          and len(scritte()) == 1 and 'Tornato a posto alle 12:00' in a['body'] and 'a-posto' not in a['body'], (a, scritte(), u))
 
     # 5 errore 500
     azzera(); sito('a', home=(500, 'boom')); sito('b', home=(403, CHIUSA))
@@ -276,7 +285,7 @@ def casi():
     # 16 sito giù: l'avviso del suo orologio resta aperto
     azzera(); sito('b', home=(403, CHIUSA)); vecchio = avviso('orologio:avvisi', 'a')
     c, u = giro([('a', 'Alfa', {'avvisi': 20}, True), B])
-    prova('16 sito giù: l\'avviso del suo orologio non si chiude (non si è potuto guardare)', vecchio['state'] == 'open' and not vecchio['commenti']
+    prova('16 sito giù: l\'avviso del suo orologio non si chiude (non si è potuto guardare)', vecchio['state'] == 'open' and not vecchio['commenti'] and 'a-posto' not in vecchio['body']
           and len(AVVISI) == 2 and AVVISI[1]['title'] == 'Alfa: il sito non risponde', (AVVISI, u))
 
     # 17 stato.php senza orologi
@@ -284,7 +293,7 @@ def casi():
     c, u = giro([A, C])
     nuovi = AVVISI[1:]
     prova('17 senza orologi: avviso solo per il sito che li deve avere, quello vecchio resta aperto',
-          len(nuovi) == 1 and nuovi[0]['title'] == 'Alfa: il sito non dice come vanno gli orologi' and vecchio['state'] == 'open' and not vecchio['commenti'], (AVVISI, u))
+          len(nuovi) == 1 and nuovi[0]['title'] == 'Alfa: il sito non dice come vanno gli orologi' and vecchio['state'] == 'open' and not vecchio['commenti'] and 'a-posto' not in vecchio['body'], (AVVISI, u))
 
     # 18 promemoria
     azzera(); sito('b', home=(403, CHIUSA)); vecchio = avviso('sito', 'a', creato=90000, aggiornato=90000); fresco = avviso('sito', 'd', creato=3600, aggiornato=3600)
@@ -329,8 +338,9 @@ def casi():
 
     # 25 un orologio tolto da siti.json
     azzera(); sito('a'); vecchio = avviso('orologio:posta', 'a')
-    c, u = giro([A])
-    prova('25 un orologio tolto dall\'elenco: il suo avviso si chiude', vecchio['state'] == 'closed', (AVVISI, u))
+    giro([A])
+    c, u = giro([A], ora_=oggi_alle(16))
+    prova('25 un orologio tolto dall\'elenco: il suo avviso si chiude (dopo le 4 ore di fila)', vecchio['state'] == 'closed', (AVVISI, u))
 
     # 26 stato.php 500 con «database: true»
     azzera(); sito('a'); SITI['a']['stato'] = (500, {'database': True, 'orologi': None}); sito('b', home=(403, CHIUSA))
@@ -375,6 +385,27 @@ def casi():
     prova('31 l\'elenco vuoto e la lettura col numero che non risponde: nessun avviso nuovo, il giro resta verde, e lo dice',
           c == 0 and len(AVVISI) == 1 and not scritte() and 'aspetta il giro dopo' in u, (c, AVVISI[1:], u))
 
+    # 32 va e viene (Top Color, 9-11/12/26: 18 avvisi in tre giorni, tre email l'uno): un avviso solo, nessuna email in mezzo
+    azzera(); sito('a'); sito('b', home=(403, CHIUSA))
+    giu, su = [('a', 'Alfa', {}, True), B], [('a', 'Alfa', {}, False), B]
+    giro(giu)
+    a = AVVISI[0] if AVVISI else {'body': '', 'commenti': [], 'state': ''}
+    primo = a['body']
+    giro(su, ora_=oggi_alle(12, 10))
+    riga = a['body']
+    giro(giu, ora_=oggi_alle(12, 20))
+    tornato, s1 = a['body'], len(scritte())
+    giro(su, ora_=oggi_alle(12, 30))
+    giro(su, ora_=oggi_alle(16, 29))
+    s2 = len(scritte())
+    c, u = giro(su, ora_=oggi_alle(16, 30))
+    prova('32 su dopo giù: la riga «a posto» con l\'ora della chiusura, l\'avviso resta aperto', 'A posto dalle 12:10' in riga and 'alle 16:10' in riga, riga)
+    prova('32 giù di nuovo prima delle 4 ore: la riga si cancella e il testo torna uguale, nessun avviso nuovo',
+          tornato == primo and len(AVVISI) == 1 and s1 == 1, (tornato, primo, AVVISI))
+    prova('32 a posto da 3 ore e 59 minuti: ancora aperto, niente scritture', s2 == 0, s2)
+    prova('32 a posto da 4 ore di fila: chiuso in una scrittura sola; in tutto un avviso e nessun commento (due email: apertura e chiusura)',
+          a['state'] == 'closed' and len(scritte()) == 1 and len(AVVISI) == 1 and not a['commenti'] and 'Tornato a posto alle 12:30' in a['body'], (a, scritte(), u))
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # I morsi: ogni rottura si scrive in una copia di vedetta.py, le prove girano su quella e il caso indicato deve diventare
@@ -385,7 +416,7 @@ MORSI = [
     ('il database non si guarda', "j.get('database') is not True", "j.get('database') is None", '27 '),
     ('la pazienza copre anche i rifiuti', '        if recente(ok): continue', '        if recente(ok) or (ok is None and num(da) and da <= lim): continue', '11 '),
     ('si chiude anche quello che non si è guardato', 'for chiave in sorted(noti):', "for chiave in sorted(noti | {'orologi', 'orologio:avvisi', 'orologio:posta', 'orologio:pulizia'}):", '16 '),
-    ('un avviso a ogni giro', '                if s in aperti: promemoria(', '                if False: promemoria(', '3 '),
+    ('un avviso a ogni giro', '                if s in aperti:\n', '                if False:\n', '3 '),
     ('chiuso da Marco non conta', '                elif s in zitti:', '                elif False:', '19 '),
     ('nessuno chiama Marco', "\\n\\n@{AVVISA}\\n\\n{segno(sito, chiave)}", "\\n\\n{segno(sito, chiave)}", '2 '),
     ('la rete del giro non si guarda', "        return 2\n", "        pass\n", '20 '),
@@ -398,6 +429,12 @@ MORSI = [
     ('i buchi dell\'elenco non si leggono', '        letti += [numero(m) for m in buchi]', '        pass', '30 '),
     ('un numero cancellato ferma la ricerca', '        if e.code == 410: return {}', '        if e.code == 410: return None', '30 '),
     ('GitHub che non risponde fa aprire lo stesso', '                elif not sicuro: print(', '                elif False: print(', '31 '),
+    ('si chiude al primo giro buono', '                apposto(sito, chiave, aperti[s])', '                chiudi(sito, chiave, aperti[s], adesso().timestamp())', '4 '),
+    ('la calma non si aspetta', '    elif ora_.timestamp() - da >= CALMA:', '    elif True:', '4 '),
+    ('la riga «a posto» non si scrive', "        api('PATCH', f'/repos/{REPO}/issues/{avviso[\"number\"]}', {'body': corpo_con(avviso, riga)})", '        pass', '4 '),
+    ('il ritorno non cancella la riga', '                    if a_posto_da(aperti[s]) is not None: di_nuovo(', '                    if False: di_nuovo(', '32 '),
+    ('la chiusura con un commento (due email)', "{'body': corpo, 'state': 'closed'",
+     "{'body': corpo, 'x': api('POST', f'/repos/{REPO}/issues/{avviso[\"number\"]}/comments', {'body': riga}), 'state': 'closed'", '4 '),
 ]
 
 

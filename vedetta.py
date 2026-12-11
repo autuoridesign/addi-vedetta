@@ -12,8 +12,10 @@ Per ogni sito di siti.json:
 Un sito che non risponde si riprova 3 volte, a 15 secondi l'una dall'altra: un singhiozzo non è un avviso.
 
 Gli avvisi sono «issue» di questo repository, una per problema: GitHub manda l'email a Marco (e la notifica sull'app GitHub).
-Una volta sola: finché il problema c'è l'avviso resta aperto (un promemoria al giorno); quando passa, la vedetta scrive
-«tornato a posto» e lo chiude da sola. Se Marco ne chiude uno lui (una cosa voluta), la vedetta non lo riapre per 7 giorni.
+Una volta sola: finché il problema c'è l'avviso resta aperto (un promemoria al giorno). Quando passa, la vedetta scrive nel
+testo dell'avviso da quando è a posto (cambiare il testo non manda email) e lo chiude solo dopo 4 ore di fila senza il
+problema, con un'email sola: un problema che va e viene è UN avviso. Se Marco ne chiude uno lui (una cosa voluta), la
+vedetta non lo riapre per 7 giorni.
 Quello che non si è potuto guardare (gli orologi di un sito che non risponde) non si apre e non si chiude.
 L'elenco degli avvisi che dà GitHub può arrivare incompleto senza un errore (il guasto del 22/10/26): prima di aprirne uno
 nuovo la vedetta rilegge col numero quelli che l'elenco non ha mostrato; se GitHub non risponde bene, aspetta il giro dopo.
@@ -25,7 +27,7 @@ email «Run failed»: anche questo è un avviso.
   python3 vedetta.py --prova    un avviso di prova, aperto e chiuso subito (arriva l'email?)
 Le prove: python3 prova_vedetta.py (siti e GitHub finti, sul computer).
 """
-import concurrent.futures, datetime, json, os, socket, ssl, sys, time, urllib.error, urllib.request
+import concurrent.futures, datetime, json, os, re, socket, ssl, sys, time, urllib.error, urllib.request
 from zoneinfo import ZoneInfo
 
 QUI = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +46,7 @@ AVVISA = os.environ.get('VEDETTA_AVVISA', 'autuoridesign')   # chi viene chiamat
 ETICHETTA, RISOLTO = 'vedetta', 'risolto'
 SILENZIO = 7 * 86400          # un avviso chiuso da Marco non si riapre per 7 giorni
 PROMEMORIA = 24 * 3600        # un avviso aperto da un giorno: «ancora così»
+CALMA = float(os.environ.get('VEDETTA_CALMA', str(4 * 3600)))   # un avviso si chiude solo dopo 4 ore di fila senza il problema
 PAGINA_CHIUSA = 'class="addi-privato"'   # la pagina della password dei siti chiusi (addi_sito_privato_pagina)
 
 # il nome di ogni orologio e la lettera che lo accorda («fermo», «ferma»)
@@ -205,18 +208,61 @@ def momento(s):
 
 def apri(sito, chiave, titolo, dettaglio):
     corpo = (f'**{sito["nome"]}** ({sito["indirizzo"]}): {dettaglio}\n\n'
-             f'Visto dalla vedetta alle {quando()} (ora di Roma). Quando torna a posto, questo avviso si chiude da solo. '
+             f'Visto dalla vedetta alle {quando()} (ora di Roma). Quando è tutto a posto da {durata(CALMA)} di fila, questo avviso si chiude da solo. '
              f'Se è una cosa voluta, chiudilo tu: la vedetta non lo riapre per 7 giorni.\n\n@{AVVISA}\n\n{segno(sito, chiave)}\n')
     n = api('POST', f'/repos/{REPO}/issues', {'title': f'{sito["nome"]}: {titolo}', 'body': corpo, 'labels': [ETICHETTA]})['number']
     print(f'  APERTO #{n} {sito["nome"]}: {titolo}')
 
 
-def chiudi(sito, chiave, avviso):
-    inizio = momento(avviso.get('created_at'))
-    dopo = f', dopo {durata((adesso() - inizio).total_seconds())}' if inizio else ''
-    api('POST', f'/repos/{REPO}/issues/{avviso["number"]}/comments', {'body': f'✅ Tornato a posto alle {quando()} (ora di Roma){dopo}.'})
-    api('PATCH', f'/repos/{REPO}/issues/{avviso["number"]}', {'state': 'closed', 'state_reason': 'completed', 'labels': [ETICHETTA, RISOLTO]})
-    print(f'  CHIUSO #{avviso["number"]} {sito["nome"]} ({chiave}): tornato a posto')
+# ⚠️ Un problema che va e viene è UN avviso (11/12/26). Dal 9/12 /api/stato.php di Top Color a tratti non rispondeva in
+# tempo, e la vedetta apriva e chiudeva un avviso ogni mezz'ora: 18 in tre giorni, tre email l'uno (aperto, il commento
+# «tornato a posto», chiuso). Marco: «Bastaaaa con queste mail di github... me ne arrivano 40 al giorno!!!». Ora, quando il
+# problema passa, la vedetta scrive nel testo dell'avviso da quando è a posto (cambiare il testo non manda email); se torna
+# prima di CALMA la riga si cancella e l'avviso resta quello; dopo CALMA di fila senza il problema lo chiude con una
+# scrittura sola (testo, stato ed etichette insieme): un'email sola, quella della chiusura.
+A_POSTO = re.compile(r'\s*<!-- a-posto:(\d+) -->.*?<!-- /a-posto -->\s*', re.S)
+
+
+def a_posto_da(avviso):
+    """Da quando l'avviso è a posto (secondi dal 1970), o None: il problema c'è ancora, o è appena tornato."""
+    m = A_POSTO.search(avviso.get('body') or '')
+    return int(m.group(1)) if m else None
+
+
+def corpo_con(avviso, riga=''):
+    """Il testo dell'avviso senza la riga «a posto», con riga in fondo se c'è."""
+    corpo = A_POSTO.sub('\n\n', avviso.get('body') or '').rstrip()
+    return corpo + (f'\n\n{riga}' if riga else '') + '\n'
+
+
+def apposto(sito, chiave, avviso):
+    """Il problema non c'è più: la prima volta si scrive da quando (nessuna email); dopo CALMA di fila, si chiude."""
+    da, ora_ = a_posto_da(avviso), adesso()
+    if da is None:
+        fine = ora_ + datetime.timedelta(seconds=CALMA)
+        riga = (f'<!-- a-posto:{int(ora_.timestamp())} -->✅ A posto dalle {quando(ora_)} (ora di Roma): se resta così, '
+                f'questo avviso si chiude da solo alle {quando(fine)}.<!-- /a-posto -->')
+        api('PATCH', f'/repos/{REPO}/issues/{avviso["number"]}', {'body': corpo_con(avviso, riga)})
+        print(f'  A POSTO #{avviso["number"]} {sito["nome"]} ({chiave}): si chiude alle {quando(fine)}, se resta così')
+    elif ora_.timestamp() - da >= CALMA:
+        chiudi(sito, chiave, avviso, da)
+    else:
+        print(f'  a posto da {durata(ora_.timestamp() - da)}: #{avviso["number"]} si chiude dopo {durata(CALMA)} di fila')
+
+
+def di_nuovo(sito, chiave, avviso):
+    """Il problema è tornato prima della calma: la riga «a posto» si cancella (nessuna email), l'avviso resta quello."""
+    api('PATCH', f'/repos/{REPO}/issues/{avviso["number"]}', {'body': corpo_con(avviso)})
+    print(f'  DI NUOVO #{avviso["number"]} {sito["nome"]} ({chiave}): va e viene, l\'avviso resta quello')
+
+
+def chiudi(sito, chiave, avviso, da):
+    inizio, torna = momento(avviso.get('created_at')), datetime.datetime.fromtimestamp(da, ROMA)
+    dopo = f', {durata((torna - inizio).total_seconds())} dopo l\'avviso' if inizio else ''
+    riga = f'✅ Tornato a posto alle {quando(torna)} (ora di Roma){dopo}; chiuso dopo {durata(CALMA)} di fila senza il problema.'
+    corpo = corpo_con(avviso, riga)
+    api('PATCH', f'/repos/{REPO}/issues/{avviso["number"]}', {'body': corpo, 'state': 'closed', 'state_reason': 'completed', 'labels': [ETICHETTA, RISOLTO]})
+    print(f'  CHIUSO #{avviso["number"]} {sito["nome"]} ({chiave}): a posto da {durata(CALMA)} di fila')
 
 
 def promemoria(sito, chiave, avviso, titolo, dettaglio):
@@ -310,13 +356,15 @@ def principale(argv):
                     riletto, completo = True, ricontrolla(elenco)
                     sicuro = completo is not None
                     if sicuro: aperti, zitti = smista(completo)
-                if s in aperti: promemoria(sito, chiave, aperti[s], titolo, dettaglio)
+                if s in aperti:
+                    if a_posto_da(aperti[s]) is not None: di_nuovo(sito, chiave, aperti[s])
+                    else: promemoria(sito, chiave, aperti[s], titolo, dettaglio)
                 elif s in zitti: print(f'  zitto: #{zitti[s]["number"]} chiuso da Marco da meno di 7 giorni')
                 elif chiave != 'sito' and notte(): print('  di notte: l\'avviso di un orologio aspetta le 8')
                 elif not sicuro: print('  l\'elenco degli avvisi non è sicuro: questo avviso aspetta il giro dopo')
                 else: apri(sito, chiave, titolo, dettaglio)
             elif s in aperti:
-                chiudi(sito, chiave, aperti[s])
+                apposto(sito, chiave, aperti[s])
     return 0
 
 

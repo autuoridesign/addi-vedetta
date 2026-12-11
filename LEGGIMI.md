@@ -1,6 +1,6 @@
 # La vedetta
 
-Guarda da fuori i siti di addiplatform e avvisa Marco se **un sito cade** o **un orologio si ferma** (i lavori che il
+Guarda da fuori i siti di FusynPlatform e avvisa Marco se **un sito cade** o **un orologio si ferma** (i lavori che il
 pannello di Ergonet fa partire a orario: gli avvisi, la lettura della posta, la pulizia della notte).
 
 Gira su GitHub ogni 10 minuti, fuori da Ergonet: se cade il server dei siti, la vedetta no. Gratis (il repository è
@@ -35,8 +35,11 @@ Un sito che non risponde si riprova 3 volte, a 15 secondi l'una dall'altra: un s
 ## Come arrivano gli avvisi
 
 Ogni problema è un avviso (una «issue» di questo repository): GitHub manda l'**email** a Marco, e la notifica sull'app
-GitHub del telefono se c'è. Uno solo per problema: finché c'è, resta aperto (un promemoria al giorno); quando passa, la
-vedetta scrive «tornato a posto» e lo chiude da sola.
+GitHub del telefono se c'è. Uno solo per problema: finché c'è, resta aperto (un promemoria al giorno). Quando passa, la
+vedetta scrive nel testo dell'avviso da quando è a posto (cambiare il testo non manda email) e lo chiude da sola solo dopo
+**4 ore di fila senza il problema**, con un'email sola. Se il problema torna prima, l'avviso resta quello: un problema che va
+e viene è un avviso solo, cioè due email in tutto (aperto e chiuso). Fino all'11/12/26 ogni ritorno era un avviso nuovo con
+tre email (aperto, «tornato a posto», chiuso): con Top Color che andava e veniva, 18 avvisi in tre giorni.
 
 - **Di notte** (dalle 22 alle 8) un sito giù avvisa subito; un orologio fermo aspetta le 8 (è un problema lento).
 - **Una cosa voluta?** Chiudi tu l'avviso: la vedetta non lo riapre per 7 giorni.
@@ -52,12 +55,12 @@ vedetta scrive «tornato a posto» e lo chiude da sola.
 
 In `siti.json`: il nome, l'indirizzo, e gli orologi che il pannello di Ergonet deve chiamare con i minuti oltre i quali
 sono fermi (avvisi e posta ogni 5 minuti: 20; pulizia una volta al giorno: 1560, cioè 26 ore). Un orologio che non è
-nell'elenco non si guarda. Il sito deve avere `/api/stato.php` (addiplatform dal 18/10/26).
+nell'elenco non si guarda. Il sito deve avere `/api/stato.php` (FusynPlatform dal 18/10/26).
 
 ## Le prove
 
-    python3 prova_vedetta.py            38 prove con siti e GitHub finti, nessuna rete vera (~8 secondi)
-    python3 prova_vedetta.py --morsi    18 rotture di vedetta.py: ognuna deve far diventare rosso il suo caso
+    python3 prova_vedetta.py            45 prove con siti e GitHub finti, nessuna rete vera
+    python3 prova_vedetta.py --morsi    23 rotture di vedetta.py: ognuna deve far diventare rosso il suo caso
     python3 prova_campanello.py         15 prove con GitHub e cron-job.org finti (~1 secondo)
     python3 prova_campanello.py --morsi 9 rotture di campanello.py
 
