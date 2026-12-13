@@ -10,6 +10,9 @@ Per ogni sito di siti.json:
   3. gli orologi che quel sito deve avere (in siti.json, coi minuti oltre i quali sono fermi): l'ultima volta che sono
      finiti bene, e se no perché (rifiutati per la chiave sbagliata, finiti con un errore, interrotti, mai chiamati).
 Un sito che non risponde si riprova 3 volte, a 15 secondi l'una dall'altra: un singhiozzo non è un avviso.
+La Centrale FusynPlatform (in siti.json col «tipo»: «centrale», dal 13/12/26) si guarda in un altro modo: /stato deve dire
+che è viva, e com'è andato l'ultimo giro della notte (parte alle 3:30): un giro mai partito, fermo a metà da più di un'ora,
+interrotto, finito con errori della Centrale, o più vecchio di 26 ore è un avviso, che di notte aspetta le 8 come gli orologi.
 
 Gli avvisi sono «issue» di questo repository, una per problema: GitHub manda l'email a Marco (e la notifica sull'app GitHub).
 Una volta sola: finché il problema c'è l'avviso resta aperto (un promemoria al giorno). Quando passa, la vedetta scrive nel
@@ -48,6 +51,8 @@ SILENZIO = 7 * 86400          # un avviso chiuso da Marco non si riapre per 7 gi
 PROMEMORIA = 24 * 3600        # un avviso aperto da un giorno: «ancora così»
 CALMA = float(os.environ.get('VEDETTA_CALMA', str(4 * 3600)))   # un avviso si chiude solo dopo 4 ore di fila senza il problema
 PAGINA_CHIUSA = 'class="addi-privato"'   # la pagina della password dei siti chiusi (addi_sito_privato_pagina)
+GIRO_VECCHIO = 26 * 3600      # il giro della notte della Centrale parte ogni notte alle 3:30: oltre 26 ore è fermo
+GIRO_IN_CORSO = 3600          # un giro dura qualche minuto (la Centrale lo ferma dopo 45): in corso da un'ora è fermo a metà
 
 # il nome di ogni orologio e la lettera che lo accorda («fermo», «ferma»)
 OROLOGI = {'avvisi': ("l'orologio degli avvisi", 'o'), 'posta': ('la lettura della posta', 'a'), 'pulizia': ('la pulizia della notte', 'a')}
@@ -115,6 +120,15 @@ def spiega(c):
 def una_volta(sito):
     """({'sito': (titolo, dettaglio)} o {}, lo stato letto o None)."""
     base = sito['indirizzo'].rstrip('/')
+    if sito.get('tipo') == 'centrale':
+        c, t = leggi(base + '/stato')
+        if c is None:
+            return {'sito': ('la Centrale non risponde', f'/stato {t}.')}, None
+        try: j = json.loads(t)
+        except ValueError: j = None
+        if c != 200 or not isinstance(j, dict) or j.get('viva') is not True:
+            return {'sito': ('la Centrale non dice che è viva', f'/stato risponde {c}{spiega(c) if c != 200 else ""}.')}, None
+        return {}, j
     c, t = leggi(base + '/')
     if c is None:
         return {'sito': ('il sito non risponde', f'Il sito {t}.')}, None
@@ -174,6 +188,35 @@ def orologi(sito, stato):
     return problemi, noti
 
 
+def giro_della_notte(stato):
+    """(problemi, noti) del giro della notte della Centrale, da /stato: {"partito", "finito", "esito"} dell'ultimo giro."""
+    g = stato.get('ultimo_giro')
+    if not isinstance(g, dict):
+        return {'giro': ('il giro della notte non è mai partito', '/stato non dice nessun giro: l\'orologio della Centrale non è partito, o il suo file dei dati non si legge.')}, {'giro'}
+    try: partito = momento(g.get('partito'))
+    except (TypeError, ValueError): partito = None
+    if partito is None:
+        return {'giro': ('il giro della notte non si legge', '/stato dice un giro senza l\'ora di partenza.')}, {'giro'}
+    da = (adesso() - partito).total_seconds()
+    esito = str(g.get('esito'))[:40]
+    if esito == 'in corso':
+        if da < GIRO_IN_CORSO: return {}, {'giro'}
+        t = ('il giro della notte è fermo a metà', f'È partito {fa(da)} e non è ancora finito: un giro dura qualche minuto, e la Centrale lo ferma dopo 45.')
+    elif esito == 'interrotto':
+        t = ('il giro della notte si è interrotto', f'L\'ultimo giro è partito {fa(da)} e si è interrotto (la Centrale spenta durante il giro, o il tempo finito). La Centrale lo riprova fino a 3 volte, entro le 9:30.')
+    elif esito == 'caduto':
+        t = ('il giro della notte è caduto', f'L\'ultimo giro è partito {fa(da)} ed è morto a metà (la memoria finita, o fermato perché non finiva). La Centrale lo riprova fino a 3 volte, entro le 9:30, saltando il sito su cui è caduto (che diventa rosso).')
+    elif esito == 'errori':
+        t = ('il giro della notte ha errori della Centrale', f'L\'ultimo giro (partito {fa(da)}) è finito con errori della Centrale: il perché è nel suo registro (docker logs).')
+    elif esito != 'finito':
+        t = ('il giro della notte non si legge', f'/stato dice un esito che la vedetta non conosce («{esito}»).')
+    elif da > GIRO_VECCHIO:
+        t = ('il giro della notte non parte', f'L\'ultimo giro è partito {fa(da)}: ne deve partire uno ogni notte alle 3:30.')
+    else:
+        return {}, {'giro'}
+    return {'giro': t}, {'giro'}
+
+
 def guarda(sito):
     """(problemi, noti) di un sito: {chiave: (titolo, dettaglio)} e le chiavi di cui si sa com'è."""
     for i in range(TENTATIVI):
@@ -183,7 +226,7 @@ def guarda(sito):
     else:
         titolo, dettaglio = problemi['sito']
         return {'sito': (titolo, dettaglio + f' ({TENTATIVI} tentativi, a {ATTESA:.0f} secondi l\'uno dall\'altro.)')}, {'sito'}
-    p, noti = orologi(sito, stato)
+    p, noti = giro_della_notte(stato) if sito.get('tipo') == 'centrale' else orologi(sito, stato)
     return p, {'sito'} | noti
 
 

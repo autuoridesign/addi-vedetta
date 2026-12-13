@@ -32,6 +32,11 @@ Per ogni sito di `siti.json`:
 
 Un sito che non risponde si riprova 3 volte, a 15 secondi l'una dall'altra: un singhiozzo non è un avviso.
 
+**La Centrale FusynPlatform** (dal 13/12/26; in `siti.json` col «tipo»: «centrale») si guarda in un altro modo: `/stato`
+deve dire che è viva, e com'è andato l'ultimo giro della notte (parte alle 3:30). È un avviso: la Centrale che non risponde
+(subito, anche di notte); un giro mai partito, fermo a metà da più di un'ora, interrotto, caduto (morto senza chiudere),
+finito con errori della Centrale, o più vecchio di 26 ore (questi di notte aspettano le 8, come gli orologi).
+
 ## Come arrivano gli avvisi
 
 Ogni problema è un avviso (una «issue» di questo repository): GitHub manda l'**email** a Marco, e la notifica sull'app
@@ -59,8 +64,8 @@ nell'elenco non si guarda. Il sito deve avere `/api/stato.php` (FusynPlatform da
 
 ## Le prove
 
-    python3 prova_vedetta.py            45 prove con siti e GitHub finti, nessuna rete vera
-    python3 prova_vedetta.py --morsi    23 rotture di vedetta.py: ognuna deve far diventare rosso il suo caso
+    python3 prova_vedetta.py            57 prove con siti e GitHub finti, nessuna rete vera
+    python3 prova_vedetta.py --morsi    29 rotture di vedetta.py: ognuna deve far diventare rosso il suo caso
     python3 prova_campanello.py         15 prove con GitHub e cron-job.org finti (~1 secondo)
     python3 prova_campanello.py --morsi 9 rotture di campanello.py
 

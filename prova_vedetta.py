@@ -92,9 +92,13 @@ class Finto(http.server.BaseHTTPRequestHandler):
         if u.path.startswith('/gh/'):
             CHIAMATE.append((metodo, u.path + ('?' + u.query if u.query else ''), dati))
             return self.github(metodo, u, dati)
-        m = re.match(r'^/([a-z]+)(/api/stato\.php|/)$', u.path)
+        m = re.match(r'^/([a-z]+)(/api/stato\.php|/stato|/)$', u.path)
         if not m or m.group(1) not in SITI: return self.rispondi(404, 'no')
         s = SITI[m.group(1)]
+        if m.group(2) == '/stato':                       # la Centrale (dal 13/12/26)
+            if 'centrale' not in s: return self.rispondi(404, 'no')
+            c, corpo = s['centrale']
+            return self.rispondi(c, corpo, 'application/json')
         s['visite'] = s.get('visite', 0) + (m.group(2) == '/')
         if s.get('ritardo'): time.sleep(s['ritardo'])
         if m.group(2) == '/' and s.get('cade', 0) > 0:
@@ -164,8 +168,9 @@ def giro(elenco, *argomenti, controllo=None, ora_=None):
     Di giorno (le 12 di Roma) se il caso non dice un'altra ora: le regole della notte le prova il caso 28."""
     CHIAMATE.clear()
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
-        json.dump({'siti': [{'nome': n, 'chiave': k, 'indirizzo': f'http://127.0.0.1:{CHIUSO if giu else P}/{k}', 'orologi': o}
-                            for k, n, o, giu in elenco]}, f)
+        json.dump({'siti': [{'nome': n, 'chiave': k, 'indirizzo': f'http://127.0.0.1:{CHIUSO if giu else P}/{k}', 'orologi': o,
+                             **({'tipo': tipo[0]} if tipo else {})}
+                            for k, n, o, giu, *tipo in elenco]}, f)
     env = {**os.environ, 'VEDETTA_SITI': f.name, 'GITHUB_API_URL': f'http://127.0.0.1:{P}/gh', 'GITHUB_REPOSITORY': 'o/r',
            'GITHUB_TOKEN': 'finto', 'VEDETTA_CONTROLLO': controllo or f'http://127.0.0.1:{P}/ok', 'VEDETTA_TEMPO': '1',
            'VEDETTA_ATTESA': '0.05', 'VEDETTA_TENTATIVI': '3', 'VEDETTA_AVVISA': 'autuoridesign',
@@ -407,6 +412,52 @@ def casi():
           a['state'] == 'closed' and len(scritte()) == 1 and len(AVVISI) == 1 and not a['commenti'] and 'Tornato a posto alle 12:30' in a['body'], (a, scritte(), u))
 
 
+    # 33-40 la Centrale (13/12/26): /stato dice che è viva e com'è andato l'ultimo giro della notte
+    Z = ('z', 'Centrale', {}, False, 'centrale')
+    def centrale(esito='finito', partito=8 * 3600, codice=200, viva=True, giro=True):
+        p = (datetime.datetime.fromisoformat(oggi_alle(12)) - datetime.timedelta(seconds=partito)).isoformat()
+        g = {'partito': p, 'finito': None if esito == 'in corso' else p, 'esito': esito} if giro else None
+        SITI['z'] = {'home': (404, 'no'), 'stato': (404, 'no'), 'centrale': (codice, {'viva': viva, 'ora': p, 'ultimo_giro': g})}
+    azzera(); centrale()
+    c, u = giro([Z])
+    prova('33 la Centrale viva col giro di stanotte finito: nessun avviso (né la prima pagina né stato.php si guardano)', c == 0 and not scritte(), (c, scritte(), u))
+    azzera()
+    c, u = giro([('z', 'Centrale', {}, True, 'centrale')])
+    prova('34 la Centrale giù: «la Centrale non risponde»', [a['title'] for a in AVVISI] == ['Centrale: la Centrale non risponde'], (AVVISI, u))
+    azzera(); centrale(viva=False)
+    c, u = giro([Z])
+    prova('34 la Centrale che non dice «viva»: avviso', [a['title'] for a in AVVISI] == ['Centrale: la Centrale non dice che è viva'], (AVVISI, u))
+    azzera(); centrale(giro=False)
+    c, u = giro([Z])
+    prova('35 nessun giro: «il giro della notte non è mai partito»', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte non è mai partito'], (AVVISI, u))
+    azzera(); centrale(esito='interrotto')
+    c, u = giro([Z])
+    prova('36 il giro interrotto: avviso', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte si è interrotto'], (AVVISI, u))
+    azzera(); centrale(esito='caduto')
+    c, u = giro([Z])
+    prova('36 il giro caduto (morto senza chiudere): avviso', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte è caduto'], (AVVISI, u))
+    azzera(); centrale(esito='in corso', partito=600)
+    c, u = giro([Z])
+    prova('37 il giro in corso da 10 minuti: niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(esito='in corso', partito=2 * 3600)
+    c, u = giro([Z])
+    prova('37 il giro in corso da 2 ore: «fermo a metà»', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte è fermo a metà'], (AVVISI, u))
+    azzera(); centrale(partito=30 * 3600)
+    c, u = giro([Z])
+    prova('38 l\'ultimo giro di 30 ore fa: «il giro della notte non parte»', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte non parte']
+          and '30 ore fa' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(partito=30 * 3600)
+    c, u = giro([Z], ora_=oggi_alle(3))
+    prova('39 alle 3 di notte il giro vecchio aspetta le 8', not AVVISI, (AVVISI, u))
+    azzera(); centrale(esito='errori')
+    c, u = giro([Z])
+    prova('40 il giro con errori della Centrale: avviso', [a['title'] for a in AVVISI] == ['Centrale: il giro della notte ha errori della Centrale'], (AVVISI, u))
+    azzera(); centrale(); avviso('giro', 'z', creato=6 * 3600, aggiornato=5 * 3600)
+    giro([Z])
+    a = AVVISI[0]
+    prova('40 il giro di nuovo a posto: l\'avviso scrive «a posto» e aspetta le 4 ore', a['state'] == 'open' and 'a-posto' in a['body'], a)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # I morsi: ogni rottura si scrive in una copia di vedetta.py, le prove girano su quella e il caso indicato deve diventare
 # rosso. Il file vero non si tocca.
@@ -433,6 +484,12 @@ MORSI = [
     ('la calma non si aspetta', '    elif ora_.timestamp() - da >= CALMA:', '    elif True:', '4 '),
     ('la riga «a posto» non si scrive', "        api('PATCH', f'/repos/{REPO}/issues/{avviso[\"number\"]}', {'body': corpo_con(avviso, riga)})", '        pass', '4 '),
     ('il ritorno non cancella la riga', '                    if a_posto_da(aperti[s]) is not None: di_nuovo(', '                    if False: di_nuovo(', '32 '),
+    ('la Centrale si guarda come un sito', "    if sito.get('tipo') == 'centrale':\n        c, t = leggi(base + '/stato')", "    if False:\n        c, t = leggi(base + '/stato')", '33 '),
+    ('il giro vecchio non conta', '    elif da > GIRO_VECCHIO:', '    elif False:', '38 '),
+    ('il giro interrotto va bene', "    elif esito == 'interrotto':", "    elif esito == 'interrottissimo':", '36 '),
+    ('il giro caduto non si conosce', "    elif esito == 'caduto':", "    elif esito == 'cadutissimo':", '36 '),
+    ('in corso va sempre bene', '        if da < GIRO_IN_CORSO: return {}, {\'giro\'}', '        return {}, {\'giro\'}', '37 '),
+    ('nessun giro va bene', "    if not isinstance(g, dict):\n        return {'giro': ('il giro della notte non è mai partito'", "    if False:\n        return {'giro': ('il giro della notte non è mai partito'", '35 '),
     ('la chiusura con un commento (due email)', "{'body': corpo, 'state': 'closed'",
      "{'body': corpo, 'x': api('POST', f'/repos/{REPO}/issues/{avviso[\"number\"]}/comments', {'body': riga}), 'state': 'closed'", '4 '),
 ]
