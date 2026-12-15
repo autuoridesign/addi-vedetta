@@ -13,6 +13,11 @@ Un sito che non risponde si riprova 3 volte, a 15 secondi l'una dall'altra: un s
 La Centrale FusynPlatform (in siti.json col «tipo»: «centrale», dal 13/12/26) si guarda in un altro modo: /stato deve dire
 che è viva, e com'è andato l'ultimo giro della notte (parte alle 3:30): un giro mai partito, fermo a metà da più di un'ora,
 interrotto, finito con errori della Centrale, o più vecchio di 26 ore è un avviso, che di notte aspetta le 8 come gli orologi.
+Dal 15/12/26 /stato dice anche la posta della Centrale (le sue email di avviso): l'ultimo passo della posta più vecchio di 30
+minuti, un passo finito con un errore, 4 tentativi di fila non partiti, email rifiutate dal server nelle ultime 24 ore, o il
+tetto delle email pieno è un avviso (anche questo di notte aspetta le 8). La posta spenta no. Nei primi 10 minuti dopo
+l'accensione della Centrale la posta non si giudica (il primo passo parte dopo mezzo minuto), e la Centrale di prima, che la
+posta non la dice, nemmeno.
 
 Gli avvisi sono «issue» di questo repository, una per problema: GitHub manda l'email a Marco (e la notifica sull'app GitHub).
 Una volta sola: finché il problema c'è l'avviso resta aperto (un promemoria al giorno). Quando passa, la vedetta scrive nel
@@ -53,6 +58,9 @@ CALMA = float(os.environ.get('VEDETTA_CALMA', str(4 * 3600)))   # un avviso si c
 PAGINA_CHIUSA = 'class="addi-privato"'   # la pagina della password dei siti chiusi (addi_sito_privato_pagina)
 GIRO_VECCHIO = 26 * 3600      # il giro della notte della Centrale parte ogni notte alle 3:30: oltre 26 ore è fermo
 GIRO_IN_CORSO = 3600          # un giro dura qualche minuto (la Centrale lo ferma dopo 45): in corso da un'ora è fermo a metà
+POSTA_FERMA = 30 * 60         # il passo della posta della Centrale parte ogni 5 minuti: senza un passo da 30 minuti è ferma
+POSTA_GRAZIA = 10 * 60        # dopo l'accensione il primo passo parte in mezzo minuto e dura al massimo 5: prima non si giudica
+POSTA_FALLITE = 4             # tentativi di fila non partiti (fra l'uno e l'altro 5, 10, 20 minuti): più di mezz'ora di guasto
 
 # il nome di ogni orologio e la lettera che lo accorda («fermo», «ferma»)
 OROLOGI = {'avvisi': ("l'orologio degli avvisi", 'o'), 'posta': ('la lettura della posta', 'a'), 'pulizia': ('la pulizia della notte', 'a')}
@@ -217,6 +225,38 @@ def giro_della_notte(stato):
     return {'giro': t}, {'giro'}
 
 
+def posta_della_centrale(stato):
+    """(problemi, noti) della posta della Centrale (dal 15/12/26), da /stato: {"passo", "accesa", "ferma", "fallite_di_fila",
+    "rifiutate_24h"} dell'ultimo passo. La Centrale di prima la posta non la dice, e appena accesa non si giudica: in quei casi
+    non si sa com'è (un avviso già aperto resta com'è)."""
+    if 'posta' not in stato: return {}, set()
+    try: accesa = momento(stato.get('accesa_il'))
+    except (TypeError, ValueError, AttributeError): accesa = None
+    if accesa is not None and (adesso() - accesa).total_seconds() < POSTA_GRAZIA: return {}, set()
+    p = stato['posta']
+    try: passo = momento(p.get('passo')) if isinstance(p, dict) else None
+    except (TypeError, ValueError, AttributeError): passo = None
+    if passo is None:
+        return {'posta': ('la posta della Centrale non si legge', '/stato non dice com\'è andato l\'ultimo passo della posta: il suo file (stato-posta.json) manca o non si legge, e il passo lo scrive ogni 5 minuti.')}, {'posta'}
+    num = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    da = (adesso() - passo).total_seconds()
+    ferma, fallite, rifiutate = p.get('ferma'), p.get('fallite_di_fila'), p.get('rifiutate_24h')
+    if da > POSTA_FERMA:
+        t = ('la posta della Centrale è ferma', f'L\'ultimo passo della posta è di {fa(da)}, e ne parte uno ogni 5 minuti: l\'orologio della Centrale non lo lancia più, o il passo muore prima di finire. Il perché è nel registro della Centrale (docker logs).')
+    elif ferma == 'errore':
+        t = ('la posta della Centrale ha un errore', 'L\'ultimo passo della posta è finito con un errore (il file della casella che non si legge, o un errore della Centrale), e le email aspettano. Il perché è nel registro della Centrale (docker logs).')
+    elif num(fallite) and fallite >= POSTA_FALLITE:
+        t = ('le email della Centrale non partono', f'{fallite} tentativi di fila non sono partiti: il server di posta non risponde, o rifiuta l\'accesso o le email. Le email aspettano, e la Centrale riprova sempre più distanziata (fino a un\'ora).')
+    elif num(rifiutate) and rifiutate > 0:
+        n = 'un\'email' if rifiutate == 1 else f'{rifiutate} email'
+        t = ('il server di posta rifiuta le email della Centrale', f'Nelle ultime 24 ore il server di posta ha rifiutato per sempre {n} della Centrale. Dopo un rifiuto la Centrale manda subito la forma corta della stessa email (se ti è arrivata, sai già quello che diceva), e le cose ancora aperte tornano nel promemoria del giorno dopo. Il perché del rifiuto è nel registro della Centrale (docker logs).')
+    elif ferma == 'tetto':
+        t = ('la posta della Centrale è al tetto', 'Nelle ultime 24 ore la Centrale ha mandato tutte le email che può (30, più 10 urgenti): le altre aspettano che il tetto si liberi. Sono tante cose nuove insieme: conviene guardare la Centrale.')
+    else:
+        return {}, {'posta'}
+    return {'posta': t}, {'posta'}
+
+
 def guarda(sito):
     """(problemi, noti) di un sito: {chiave: (titolo, dettaglio)} e le chiavi di cui si sa com'è."""
     for i in range(TENTATIVI):
@@ -226,7 +266,10 @@ def guarda(sito):
     else:
         titolo, dettaglio = problemi['sito']
         return {'sito': (titolo, dettaglio + f' ({TENTATIVI} tentativi, a {ATTESA:.0f} secondi l\'uno dall\'altro.)')}, {'sito'}
-    p, noti = giro_della_notte(stato) if sito.get('tipo') == 'centrale' else orologi(sito, stato)
+    if sito.get('tipo') == 'centrale':
+        (p, noti), (pp, nn) = giro_della_notte(stato), posta_della_centrale(stato)
+        return {**p, **pp}, {'sito'} | noti | nn
+    p, noti = orologi(sito, stato)
     return p, {'sito'} | noti
 
 

@@ -28,6 +28,11 @@ vedetta.py VERO in un processo a parte, e guarda cosa ha chiesto al GitHub finto
  30 l'elenco coi buchi e un numero cancellato: si trovano lo stesso
  31 l'elenco vuoto e la lettura col numero che non risponde: nessun avviso nuovo, il giro resta verde
  32 va e viene (Top Color, 9-11/12/26): un avviso solo; la riga «a posto» si scrive e si cancella senza email
+ 33-40 la Centrale (13/12/26): viva o no, e l'ultimo giro della notte (mai partito, interrotto, caduto, in corso, vecchio,
+       con errori, di notte, di nuovo a posto)
+ 41-49 la posta della Centrale (15/12/26): a posto, spenta, in attesa, la Centrale di prima; il passo vecchio; appena
+       accesa non si giudica; l'errore, i tentativi non partiti, le rifiutate, il tetto, lo stato che non si legge; il giro e
+       la posta insieme, di notte, di nuovo a posto
 
   python3 prova_vedetta.py            le prove (~15 s)
   python3 prova_vedetta.py --morsi    ogni rottura di vedetta.py deve far diventare rosso il caso che la deve vedere
@@ -414,10 +419,19 @@ def casi():
 
     # 33-40 la Centrale (13/12/26): /stato dice che è viva e com'è andato l'ultimo giro della notte
     Z = ('z', 'Centrale', {}, False, 'centrale')
-    def centrale(esito='finito', partito=8 * 3600, codice=200, viva=True, giro=True):
-        p = (datetime.datetime.fromisoformat(oggi_alle(12)) - datetime.timedelta(seconds=partito)).isoformat()
+    prima = lambda s: (datetime.datetime.fromisoformat(oggi_alle(12)) - datetime.timedelta(seconds=s)).isoformat()
+    # posta: None = la Centrale di prima (la chiave non c'è), 'rotta' = la chiave c'è ma non si legge (null), se no lo stato
+    def centrale(esito='finito', partito=8 * 3600, codice=200, viva=True, giro=True, posta=None, accesa=5 * 86400):
+        p = prima(partito)
         g = {'partito': p, 'finito': None if esito == 'in corso' else p, 'esito': esito} if giro else None
-        SITI['z'] = {'home': (404, 'no'), 'stato': (404, 'no'), 'centrale': (codice, {'viva': viva, 'ora': p, 'ultimo_giro': g})}
+        corpo = {'viva': viva, 'ora': p, 'ultimo_giro': g}
+        if posta is not None:
+            corpo['posta'] = None if posta == 'rotta' else posta
+            if accesa is not None: corpo['accesa_il'] = prima(accesa)
+        SITI['z'] = {'home': (404, 'no'), 'stato': (404, 'no'), 'centrale': (codice, corpo)}
+    def posta(passo=120, ferma=None, fallite=0, rifiutate=0, accesa=True):
+        return {'passo': prima(passo), 'accesa': accesa, 'ferma': ferma, 'fallite_di_fila': fallite, 'rifiutate_24h': rifiutate}
+    titoli = lambda: [a['title'] for a in AVVISI]
     azzera(); centrale()
     c, u = giro([Z])
     prova('33 la Centrale viva col giro di stanotte finito: nessun avviso (né la prima pagina né stato.php si guardano)', c == 0 and not scritte(), (c, scritte(), u))
@@ -457,6 +471,69 @@ def casi():
     a = AVVISI[0]
     prova('40 il giro di nuovo a posto: l\'avviso scrive «a posto» e aspetta le 4 ore', a['state'] == 'open' and 'a-posto' in a['body'], a)
 
+    # 41-49 la posta della Centrale (15/12/26): /stato dice anche com'è andato l'ultimo passo della posta
+    azzera(); centrale(posta=posta())
+    c, u = giro([Z])
+    prova('41 la posta passata 2 minuti fa, niente di fermo: nessun avviso', c == 0 and not scritte(), (c, scritte(), u))
+    azzera(); centrale(posta=posta(ferma='spenta', accesa=False))
+    c, u = giro([Z])
+    prova('41 la posta spenta (nessun destinatario): nessun avviso', c == 0 and not scritte(), (c, scritte(), u))
+    azzera(); centrale(posta=posta(ferma='attesa', fallite=3))
+    c, u = giro([Z])
+    prova('41 in attesa dopo 3 tentativi non partiti: ancora niente', c == 0 and not scritte(), (c, scritte(), u))
+    azzera(); centrale(); a = avviso('posta', 'z')
+    c, u = giro([Z])
+    prova('41 la Centrale di prima (senza la posta in /stato): un avviso della posta già aperto resta com\'è', c == 0 and not scritte() and a['state'] == 'open', (c, scritte(), a, u))
+    azzera(); centrale(posta=posta(passo=40 * 60))
+    c, u = giro([Z])
+    prova('42 l\'ultimo passo di 40 minuti fa: «la posta della Centrale è ferma»', titoli() == ['Centrale: la posta della Centrale è ferma']
+          and '40 minuti fa' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(posta=posta(passo=25 * 60))
+    c, u = giro([Z])
+    prova('42 l\'ultimo passo di 25 minuti fa: ancora niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(posta=posta(passo=2 * 3600), accesa=3 * 60)
+    c, u = giro([Z])
+    prova('43 accesa da 3 minuti, col passo di prima dello spegnimento: non si giudica, nessun avviso', c == 0 and not AVVISI, (c, AVVISI, u))
+    azzera(); centrale(posta=posta(), accesa=3 * 60); a = avviso('posta', 'z')
+    c, u = giro([Z])
+    prova('43 accesa da 3 minuti con la posta a posto: un avviso della posta già aperto resta com\'è (non si chiude)',
+          c == 0 and not scritte() and 'a-posto' not in a['body'], (c, scritte(), a, u))
+    azzera(); centrale(posta=posta(passo=2 * 3600), accesa=15 * 60)
+    c, u = giro([Z])
+    prova('43 accesa da 15 minuti e ancora nessun passo nuovo: «ferma»', titoli() == ['Centrale: la posta della Centrale è ferma'], (AVVISI, u))
+    azzera(); centrale(posta=posta(passo=2 * 3600), accesa=None)
+    c, u = giro([Z])
+    prova('43 /stato senza l\'ora di accensione: si giudica', titoli() == ['Centrale: la posta della Centrale è ferma'], (AVVISI, u))
+    azzera(); centrale(posta=posta(ferma='errore'))
+    c, u = giro([Z])
+    prova('44 il passo finito con un errore: avviso', titoli() == ['Centrale: la posta della Centrale ha un errore'], (AVVISI, u))
+    azzera(); centrale(posta=posta(ferma='attesa', fallite=4))
+    c, u = giro([Z])
+    prova('45 4 tentativi di fila non partiti: «le email della Centrale non partono»', titoli() == ['Centrale: le email della Centrale non partono']
+          and '4 tentativi' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(posta=posta(rifiutate=1))
+    c, u = giro([Z])
+    prova('46 un\'email rifiutata dal server nelle 24 ore: avviso', titoli() == ['Centrale: il server di posta rifiuta le email della Centrale']
+          and 'per sempre un\'email' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(posta=posta(ferma='tetto'))
+    c, u = giro([Z])
+    prova('47 il tetto delle email pieno: avviso', titoli() == ['Centrale: la posta della Centrale è al tetto'], (AVVISI, u))
+    azzera(); centrale(posta='rotta')
+    c, u = giro([Z])
+    prova('48 la posta in /stato che non si legge (null): avviso', titoli() == ['Centrale: la posta della Centrale non si legge'], (AVVISI, u))
+    azzera(); centrale(posta={'passo': 'ieri', 'accesa': True, 'ferma': None, 'fallite_di_fila': 0, 'rifiutate_24h': 0})
+    c, u = giro([Z])
+    prova('48 un passo con un\'ora che non si legge: avviso, e la vedetta non cade', c == 0 and titoli() == ['Centrale: la posta della Centrale non si legge'], (c, AVVISI, u))
+    azzera(); centrale(esito='errori', posta=posta(ferma='errore'))
+    c, u = giro([Z])
+    prova('49 il giro e la posta insieme: due avvisi', sorted(titoli()) == ['Centrale: il giro della notte ha errori della Centrale', 'Centrale: la posta della Centrale ha un errore'], (AVVISI, u))
+    azzera(); centrale(posta=posta(passo=2 * 3600))
+    c, u = giro([Z], ora_=oggi_alle(3))
+    prova('49 alle 3 di notte la posta ferma aspetta le 8', not AVVISI, (AVVISI, u))
+    azzera(); centrale(posta=posta()); a = avviso('posta', 'z', creato=6 * 3600, aggiornato=5 * 3600)
+    giro([Z])
+    prova('49 la posta di nuovo a posto: l\'avviso scrive «a posto» e aspetta le 4 ore', a['state'] == 'open' and 'a-posto' in a['body'], a)
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # I morsi: ogni rottura si scrive in una copia di vedetta.py, le prove girano su quella e il caso indicato deve diventare
@@ -490,6 +567,20 @@ MORSI = [
     ('il giro caduto non si conosce', "    elif esito == 'caduto':", "    elif esito == 'cadutissimo':", '36 '),
     ('in corso va sempre bene', '        if da < GIRO_IN_CORSO: return {}, {\'giro\'}', '        return {}, {\'giro\'}', '37 '),
     ('nessun giro va bene', "    if not isinstance(g, dict):\n        return {'giro': ('il giro della notte non è mai partito'", "    if False:\n        return {'giro': ('il giro della notte non è mai partito'", '35 '),
+    ('la posta non si guarda', 'giro_della_notte(stato), posta_della_centrale(stato)', 'giro_della_notte(stato), ({}, set())', '42 '),
+    ('il giro e la posta: uno solo', 'return {**p, **pp}', 'return {**pp, **p} if not p or not pp else p', '49 '),
+    ('la Centrale di prima si giudica', "if 'posta' not in stato: return {}, set()", "if 'posta' not in stato: return {}, {'posta'}", '41 '),
+    ('appena accesa si giudica', '(adesso() - accesa).total_seconds() < POSTA_GRAZIA', '(adesso() - accesa).total_seconds() < 0', '43 '),
+    ('accesa da poco non si giudica mai', 'if accesa is not None and (adesso()', 'if (adesso()', '43 '),
+    ('il passo vecchio non conta', '    if da > POSTA_FERMA:', '    if False:', '42 '),
+    ('l\'errore della posta non conta', "    elif ferma == 'errore':", "    elif ferma == 'errorissimo':", '44 '),
+    ('4 tentativi non partiti non bastano', 'fallite >= POSTA_FALLITE', 'fallite > POSTA_FALLITE', '45 '),
+    ('le email rifiutate non contano', 'rifiutate > 0:', 'rifiutate > 1:', '46 '),
+    ('il tetto non conta', "    elif ferma == 'tetto':", "    elif ferma == 'tettissimo':", '47 '),
+    ('la posta spenta è un avviso', "    elif ferma == 'tetto':", "    elif ferma in ('tetto', 'spenta'):", '41 '),
+    ('la posta che non si legge va bene', "    if passo is None:\n        return {'posta'", "    if passo is None:\n        return {}, {'posta'}\n        return {'posta'", '48 '),
+    ('un\'ora che non si legge fa cadere la vedetta', "    try: passo = momento(p.get('passo')) if isinstance(p, dict) else None\n    except (TypeError, ValueError, AttributeError): passo = None",
+     "    passo = momento(p.get('passo')) if isinstance(p, dict) else None", '48 '),
     ('la chiusura con un commento (due email)', "{'body': corpo, 'state': 'closed'",
      "{'body': corpo, 'x': api('POST', f'/repos/{REPO}/issues/{avviso[\"number\"]}/comments', {'body': riga}), 'state': 'closed'", '4 '),
 ]

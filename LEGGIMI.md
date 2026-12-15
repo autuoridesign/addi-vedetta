@@ -37,6 +37,13 @@ deve dire che è viva, e com'è andato l'ultimo giro della notte (parte alle 3:3
 (subito, anche di notte); un giro mai partito, fermo a metà da più di un'ora, interrotto, caduto (morto senza chiudere),
 finito con errori della Centrale, o più vecchio di 26 ore (questi di notte aspettano le 8, come gli orologi).
 
+Dal 15/12/26 `/stato` dice anche **la posta della Centrale** (le sue email di avviso a Marco). È un avviso (di notte aspetta
+le 8): l'ultimo passo della posta più vecchio di 30 minuti (ne parte uno ogni 5), un passo finito con un errore, 4 tentativi
+di fila non partiti, un'email rifiutata per sempre dal server di posta nelle ultime 24 ore, il tetto delle email pieno, lo
+stato della posta che non si legge. La posta spenta (nessun destinatario) non è un avviso. Nei primi 10 minuti dopo
+l'accensione della Centrale (`accesa_il` in `/stato`) la posta non si giudica, e nemmeno con la Centrale di prima, che la
+posta non la dice.
+
 ## Come arrivano gli avvisi
 
 Ogni problema è un avviso (una «issue» di questo repository): GitHub manda l'**email** a Marco, e la notifica sull'app
