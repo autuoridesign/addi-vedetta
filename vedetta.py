@@ -244,7 +244,7 @@ def posta_della_centrale(stato):
     if da > POSTA_FERMA:
         t = ('la posta della Centrale è ferma', f'L\'ultimo passo della posta è di {fa(da)}, e ne parte uno ogni 5 minuti: l\'orologio della Centrale non lo lancia più, o il passo muore prima di finire. Il perché è nel registro della Centrale (docker logs).')
     elif ferma == 'errore':
-        t = ('la posta della Centrale ha un errore', 'L\'ultimo passo della posta è finito con un errore (il file della casella che non si legge, o un errore della Centrale), e le email aspettano. Il perché è nel registro della Centrale (docker logs).')
+        t = ('la posta della Centrale ha un errore', 'L\'ultimo passo della posta è finito con un errore (il file della casella che manca o non si legge, o un errore della Centrale), e le email aspettano. Il perché è nel registro della Centrale (docker logs).')
     elif num(fallite) and fallite >= POSTA_FALLITE:
         t = ('le email della Centrale non partono', f'{fallite} tentativi di fila non sono partiti: il server di posta non risponde, o rifiuta l\'accesso o le email. Le email aspettano, e la Centrale riprova sempre più distanziata (fino a un\'ora).')
     elif num(rifiutate) and rifiutate > 0:
