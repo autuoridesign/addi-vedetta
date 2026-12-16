@@ -18,6 +18,13 @@ minuti, un passo finito con un errore, 4 tentativi di fila non partiti, email ri
 tetto delle email pieno è un avviso (anche questo di notte aspetta le 8). La posta spenta no. Nei primi 10 minuti dopo
 l'accensione della Centrale la posta non si giudica (il primo passo parte dopo mezzo minuto), e la Centrale di prima, che la
 posta non la dice, nemmeno.
+Dal 16/12/26 /stato dice anche gli Aggiornamenti della Centrale: l'ultimo giro delle fonti (le falle e le notizie di quello
+che usiamo, ogni mattina alle 6) e l'ultimo passo del controllo dei servizi (ogni 15 minuti). Un giro mai partito, fermo a
+metà da più di un'ora, interrotto, caduto, finito con errori della Centrale (non quello lanciato a mano da Dudu), o più
+vecchio di 26 ore è un avviso; il controllo dei servizi mai partito, fermo da più di un'ora, fermo a metà da più di
+mezz'ora, o che non finisce (interrotto, caduto, con errori) anche. Di notte aspettano le 8, nei primi 10 minuti dopo
+l'accensione non si giudicano, e la Centrale di prima, che non li dice, nemmeno. Le fonti che non rispondono le dice già la
+Centrale, con le sue email.
 
 Gli avvisi sono «issue» di questo repository, una per problema: GitHub manda l'email a Marco (e la notifica sull'app GitHub).
 Una volta sola: finché il problema c'è l'avviso resta aperto (un promemoria al giorno). Quando passa, la vedetta scrive nel
@@ -61,6 +68,10 @@ GIRO_IN_CORSO = 3600          # un giro dura qualche minuto (la Centrale lo ferm
 POSTA_FERMA = 30 * 60         # il passo della posta della Centrale parte ogni 5 minuti: senza un passo da 30 minuti è ferma
 POSTA_GRAZIA = 10 * 60        # dopo l'accensione il primo passo parte in mezzo minuto e dura al massimo 5: prima non si giudica
 POSTA_FALLITE = 4             # tentativi di fila non partiti (fra l'uno e l'altro 5, 10, 20 minuti): più di mezz'ora di guasto
+FONTI_VECCHIO = 26 * 3600     # il giro degli Aggiornamenti della Centrale parte ogni mattina alle 6: oltre 26 ore è fermo
+FONTI_IN_CORSO = 3600         # un giro delle fonti dura pochi minuti (la Centrale lo ferma dopo 10): in corso da un'ora è fermo a metà
+SERVIZI_FERMI = 3600          # il controllo dei servizi parte ogni 15 minuti: senza un passo da un'ora è fermo
+SERVIZI_IN_CORSO = 30 * 60    # un passo dei servizi dura meno di un minuto (la Centrale lo ferma dopo 3)
 
 # il nome di ogni orologio e la lettera che lo accorda («fermo», «ferma»)
 OROLOGI = {'avvisi': ("l'orologio degli avvisi", 'o'), 'posta': ('la lettura della posta', 'a'), 'pulizia': ('la pulizia della notte', 'a')}
@@ -211,9 +222,9 @@ def giro_della_notte(stato):
         if da < GIRO_IN_CORSO: return {}, {'giro'}
         t = ('il giro della notte è fermo a metà', f'È partito {fa(da)} e non è ancora finito: un giro dura qualche minuto, e la Centrale lo ferma dopo 45.')
     elif esito == 'interrotto':
-        t = ('il giro della notte si è interrotto', f'L\'ultimo giro è partito {fa(da)} e si è interrotto (la Centrale spenta durante il giro, o il tempo finito). La Centrale lo riprova fino a 3 volte, entro le 9:30.')
+        t = ('il giro della notte si è interrotto', f'L\'ultimo giro è partito {fa(da)} e si è interrotto (la Centrale spenta durante il giro, o il tempo finito). La Centrale lo rifà da sola entro le 9:30 (3 giri in tutto al massimo).')
     elif esito == 'caduto':
-        t = ('il giro della notte è caduto', f'L\'ultimo giro è partito {fa(da)} ed è morto a metà (la memoria finita, o fermato perché non finiva). La Centrale lo riprova fino a 3 volte, entro le 9:30, saltando il sito su cui è caduto (che diventa rosso).')
+        t = ('il giro della notte è caduto', f'L\'ultimo giro è partito {fa(da)} ed è morto a metà (la memoria finita, o fermato perché non finiva). La Centrale lo rifà da sola entro le 9:30 (3 giri in tutto al massimo), saltando il sito su cui è caduto (che diventa rosso).')
     elif esito == 'errori':
         t = ('il giro della notte ha errori della Centrale', f'L\'ultimo giro (partito {fa(da)}) è finito con errori della Centrale: il perché è nel suo registro (docker logs).')
     elif esito != 'finito':
@@ -229,10 +240,7 @@ def posta_della_centrale(stato):
     """(problemi, noti) della posta della Centrale (dal 15/12/26), da /stato: {"passo", "accesa", "ferma", "fallite_di_fila",
     "rifiutate_24h"} dell'ultimo passo. La Centrale di prima la posta non la dice, e appena accesa non si giudica: in quei casi
     non si sa com'è (un avviso già aperto resta com'è)."""
-    if 'posta' not in stato: return {}, set()
-    try: accesa = momento(stato.get('accesa_il'))
-    except (TypeError, ValueError, AttributeError): accesa = None
-    if accesa is not None and (adesso() - accesa).total_seconds() < POSTA_GRAZIA: return {}, set()
+    if 'posta' not in stato or appena_accesa(stato): return {}, set()
     p = stato['posta']
     try: passo = momento(p.get('passo')) if isinstance(p, dict) else None
     except (TypeError, ValueError, AttributeError): passo = None
@@ -257,6 +265,80 @@ def posta_della_centrale(stato):
     return {'posta': t}, {'posta'}
 
 
+def appena_accesa(stato):
+    """La Centrale accesa da meno di 10 minuti (`accesa_il` in /stato): la posta e gli Aggiornamenti dicono ancora com'erano
+    prima dello spegnimento, e non si giudicano."""
+    try: accesa = momento(stato.get('accesa_il'))
+    except (TypeError, ValueError, AttributeError): accesa = None
+    return accesa is not None and (adesso() - accesa).total_seconds() < POSTA_GRAZIA
+
+
+def partenza(l):
+    """I secondi dalla partenza di un lavoro della Centrale, o None se l'ora non si legge."""
+    try: p = momento(l.get('partito'))
+    except (TypeError, ValueError, AttributeError): p = None
+    return None if p is None else (adesso() - p).total_seconds()
+
+
+def giro_degli_aggiornamenti(g):
+    """(titolo, dettaglio) del problema dell'ultimo giro delle fonti (ogni mattina alle 6), o None."""
+    if not isinstance(g, dict):
+        return ('il giro degli Aggiornamenti non è mai partito', '/stato non dice nessun giro degli Aggiornamenti (le falle e le notizie di quello che usiamo, ogni mattina alle 6): l\'orologio della Centrale non lo lancia, o il suo file (stato-fonti.json) manca o non si legge.')
+    da = partenza(g)
+    if da is None: return ('il giro degli Aggiornamenti non si legge', '/stato dice un giro degli Aggiornamenti senza l\'ora di partenza.')
+    esito = str(g.get('esito'))[:40]
+    if esito == 'in corso':
+        if da < FONTI_IN_CORSO: return None
+        return ('il giro degli Aggiornamenti è fermo a metà', f'È partito {fa(da)} e non è ancora finito: un giro dura pochi minuti, e la Centrale lo ferma dopo 10.')
+    # un giro lanciato a mano (da Dudu) e fermato, o finito male, non è un guasto dell'orologio: conta solo che non sia vecchio
+    if g.get('come') == 'a mano' and esito in ('interrotto', 'caduto', 'errori'):
+        esito = 'finito'
+    if esito == 'interrotto':
+        return ('il giro degli Aggiornamenti si è interrotto', f'L\'ultimo giro è partito {fa(da)} e si è interrotto (la Centrale spenta durante il giro, o il tempo finito). La Centrale lo rifà da sola entro mezzogiorno (3 giri in tutto al massimo).')
+    if esito == 'caduto':
+        return ('il giro degli Aggiornamenti è caduto', f'L\'ultimo giro è partito {fa(da)} ed è morto a metà (la memoria finita, o fermato perché non finiva). La Centrale lo rifà da sola entro mezzogiorno (3 giri in tutto al massimo).')
+    if esito == 'errori':
+        return ('il giro degli Aggiornamenti ha errori della Centrale', f'L\'ultimo giro (partito {fa(da)}) è finito con errori della Centrale: il perché è nel suo registro (docker logs).')
+    if esito != 'finito':
+        return ('il giro degli Aggiornamenti non si legge', f'/stato dice un esito che la vedetta non conosce («{esito}»).')
+    if da > FONTI_VECCHIO:
+        return ('il giro degli Aggiornamenti non parte', f'L\'ultimo giro è partito {fa(da)}: ne deve partire uno ogni mattina alle 6.')
+    return None
+
+
+def controllo_dei_servizi(s):
+    """(titolo, dettaglio) del problema dell'ultimo passo del controllo dei servizi (ogni 15 minuti), o None."""
+    if not isinstance(s, dict):
+        return ('il controllo dei servizi non è mai partito', '/stato non dice nessun passo del controllo dei servizi (GitHub, Stripe, PayPal, Brevo, Google, jsDelivr e il VPS, ogni 15 minuti): l\'orologio della Centrale non lo lancia, o il suo file (stato-servizi.json) manca o non si legge.')
+    da = partenza(s)
+    if da is None: return ('il controllo dei servizi non si legge', '/stato dice un passo del controllo dei servizi senza l\'ora di partenza.')
+    esito = str(s.get('esito'))[:40]
+    if esito == 'in corso':
+        if da < SERVIZI_IN_CORSO: return None
+        return ('il controllo dei servizi è fermo a metà', f'L\'ultimo passo è partito {fa(da)} e non è ancora finito: un passo dura meno di un minuto, e la Centrale lo ferma dopo 3.')
+    if da > SERVIZI_FERMI:
+        return ('il controllo dei servizi è fermo', f'L\'ultimo passo è partito {fa(da)}, e ne parte uno ogni 15 minuti: l\'orologio della Centrale non lo lancia più. Il perché è nel registro della Centrale (docker logs).')
+    come = {'interrotto': 'si è interrotto (la Centrale spenta durante il passo, o il tempo finito)',
+            'caduto': 'è morto a metà (la memoria finita, o fermato perché non finiva)', 'errori': 'è finito con errori della Centrale'}
+    if esito in come:
+        return ('il controllo dei servizi non finisce', f'L\'ultimo passo (partito {fa(da)}) {come[esito]}: il perché è nel registro della Centrale (docker logs). Ne riparte uno ogni 15 minuti.')
+    if esito != 'finito':
+        return ('il controllo dei servizi non si legge', f'/stato dice un esito che la vedetta non conosce («{esito}»).')
+    return None
+
+
+def aggiornamenti_della_centrale(stato):
+    """(problemi, noti) degli Aggiornamenti della Centrale (dal 16/12/26), da /stato: «fonti»: {"giro", "servizi"}, ognuno
+    {"partito", "finito", "esito", "ferme"}. La Centrale di prima non li dice, e appena accesa non si giudicano: in quei casi
+    non si sa come sono (un avviso già aperto resta com'è). Le fonti che non rispondono («ferme») le dice già la Centrale."""
+    if 'fonti' not in stato or appena_accesa(stato): return {}, set()
+    f = stato['fonti'] if isinstance(stato['fonti'], dict) else {}
+    problemi = {}
+    for chiave, t in (('fonti', giro_degli_aggiornamenti(f.get('giro'))), ('servizi', controllo_dei_servizi(f.get('servizi')))):
+        if t: problemi[chiave] = t
+    return problemi, {'fonti', 'servizi'}
+
+
 def guarda(sito):
     """(problemi, noti) di un sito: {chiave: (titolo, dettaglio)} e le chiavi di cui si sa com'è."""
     for i in range(TENTATIVI):
@@ -267,8 +349,8 @@ def guarda(sito):
         titolo, dettaglio = problemi['sito']
         return {'sito': (titolo, dettaglio + f' ({TENTATIVI} tentativi, a {ATTESA:.0f} secondi l\'uno dall\'altro.)')}, {'sito'}
     if sito.get('tipo') == 'centrale':
-        (p, noti), (pp, nn) = giro_della_notte(stato), posta_della_centrale(stato)
-        return {**p, **pp}, {'sito'} | noti | nn
+        (p, noti), (pp, nn), (pa, na) = giro_della_notte(stato), posta_della_centrale(stato), aggiornamenti_della_centrale(stato)
+        return {**p, **pp, **pa}, {'sito'} | noti | nn | na
     p, noti = orologi(sito, stato)
     return p, {'sito'} | noti
 

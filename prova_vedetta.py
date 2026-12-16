@@ -421,13 +421,16 @@ def casi():
     Z = ('z', 'Centrale', {}, False, 'centrale')
     prima = lambda s: (datetime.datetime.fromisoformat(oggi_alle(12)) - datetime.timedelta(seconds=s)).isoformat()
     # posta: None = la Centrale di prima (la chiave non c'è), 'rotta' = la chiave c'è ma non si legge (null), se no lo stato
-    def centrale(esito='finito', partito=8 * 3600, codice=200, viva=True, giro=True, posta=None, accesa=5 * 86400):
+    # fonti (16/12/26): None = la Centrale di prima (la chiave non c'è), 'rotta' = la chiave c'è ma è null, se no {giro, servizi}
+    def centrale(esito='finito', partito=8 * 3600, codice=200, viva=True, giro=True, posta=None, accesa=5 * 86400, fonti=None):
         p = prima(partito)
         g = {'partito': p, 'finito': None if esito == 'in corso' else p, 'esito': esito} if giro else None
         corpo = {'viva': viva, 'ora': p, 'ultimo_giro': g}
         if posta is not None:
             corpo['posta'] = None if posta == 'rotta' else posta
-            if accesa is not None: corpo['accesa_il'] = prima(accesa)
+        if fonti is not None:
+            corpo['fonti'] = None if fonti == 'rotta' else fonti
+        if (posta is not None or fonti is not None) and accesa is not None: corpo['accesa_il'] = prima(accesa)
         SITI['z'] = {'home': (404, 'no'), 'stato': (404, 'no'), 'centrale': (codice, corpo)}
     def posta(passo=120, ferma=None, fallite=0, rifiutate=0, accesa=True):
         return {'passo': prima(passo), 'accesa': accesa, 'ferma': ferma, 'fallite_di_fila': fallite, 'rifiutate_24h': rifiutate}
@@ -534,6 +537,92 @@ def casi():
     giro([Z])
     prova('49 la posta di nuovo a posto: l\'avviso scrive «a posto» e aspetta le 4 ore', a['state'] == 'open' and 'a-posto' in a['body'], a)
 
+    # 50-57 gli Aggiornamenti della Centrale (16/12/26): il giro delle fonti delle 6 e il controllo dei servizi ogni 15 minuti
+    def lavoro(partito, esito='finito', ferme=0, come='orologio'):
+        q = prima(partito)
+        return {'partito': q, 'finito': None if esito == 'in corso' else q, 'esito': esito, 'ferme': None if esito == 'in corso' else ferme, 'come': come}
+    def fonti(g=6 * 3600, s=5 * 60, eg='finito', es='finito', ferme=0, come='orologio'):
+        return {'giro': None if g is None else lavoro(g, eg, ferme, come), 'servizi': None if s is None else lavoro(s, es, ferme)}
+    azzera(); centrale(posta=posta(), fonti=fonti())
+    c, u = giro([Z])
+    prova('50 il giro delle fonti di stamattina e il passo dei servizi di 5 minuti fa: nessun avviso', c == 0 and not scritte(), (c, scritte(), u))
+    azzera(); centrale(fonti=fonti(ferme=3))
+    c, u = giro([Z])
+    prova('50 con tre fonti che non rispondono: nessun avviso (le dice la Centrale)', c == 0 and not scritte(), (c, scritte(), u))
+    azzera(); centrale(); a = avviso('fonti', 'z'); b = avviso('servizi', 'z')
+    c, u = giro([Z])
+    prova('50 la Centrale di prima (senza gli Aggiornamenti in /stato): gli avvisi già aperti restano com\'erano',
+          c == 0 and not scritte() and 'a-posto' not in a['body'] + b['body'], (c, scritte(), u))
+    azzera(); centrale(fonti=fonti(g=None, s=None))
+    c, u = giro([Z])
+    prova('51 nessun giro e nessun passo: due avvisi', sorted(titoli()) == ['Centrale: il controllo dei servizi non è mai partito', 'Centrale: il giro degli Aggiornamenti non è mai partito'], (AVVISI, u))
+    azzera(); centrale(fonti='rotta')
+    c, u = giro([Z])
+    prova('51 gli Aggiornamenti in /stato che non si leggono (null): due avvisi', len(AVVISI) == 2 and 'mai partito' in AVVISI[0]['title'], (AVVISI, u))
+    for esito_, titolo in (('interrotto', 'si è interrotto'), ('caduto', 'è caduto'), ('errori', 'ha errori della Centrale'), ('boh', 'non si legge')):
+        azzera(); centrale(fonti=fonti(eg=esito_))
+        c, u = giro([Z])
+        prova(f'52 il giro delle fonti «{esito_}»: «{titolo}»', titoli() == [f'Centrale: il giro degli Aggiornamenti {titolo}'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(eg='interrotto'))
+    c, u = giro([Z])
+    prova('52 il giro interrotto dice quanti giri fa la Centrale (3 in tutto, non 3 in più)', bool(AVVISI) and '3 giri in tutto al massimo' in AVVISI[0]['body'], (AVVISI, u))
+    for esito_ in ('interrotto', 'errori'):
+        azzera(); centrale(fonti=fonti(eg=esito_, come='a mano'))
+        c, u = giro([Z])
+        prova(f'52 il giro delle fonti lanciato a mano da Dudu e «{esito_}»: nessun avviso', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=30 * 3600, eg='interrotto', come='a mano'))
+    c, u = giro([Z])
+    prova('52 il giro a mano interrotto di 30 ore fa: «non parte»', titoli() == ['Centrale: il giro degli Aggiornamenti non parte'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=10 * 60, eg='in corso'))
+    c, u = giro([Z])
+    prova('53 il giro delle fonti in corso da 10 minuti: niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=2 * 3600, eg='in corso'))
+    c, u = giro([Z])
+    prova('53 il giro delle fonti in corso da 2 ore: «fermo a metà»', titoli() == ['Centrale: il giro degli Aggiornamenti è fermo a metà'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=30 * 3600))
+    c, u = giro([Z])
+    prova('54 l\'ultimo giro delle fonti di 30 ore fa: «non parte»', titoli() == ['Centrale: il giro degli Aggiornamenti non parte'] and '30 ore fa' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=25 * 3600))
+    c, u = giro([Z])
+    prova('54 l\'ultimo giro delle fonti di 25 ore fa: ancora niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=30 * 3600))
+    c, u = giro([Z], ora_=oggi_alle(3))
+    prova('54 alle 3 di notte il giro delle fonti vecchio aspetta le 8', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(s=2 * 3600))
+    c, u = giro([Z])
+    prova('55 l\'ultimo passo dei servizi di 2 ore fa: «il controllo dei servizi è fermo»', titoli() == ['Centrale: il controllo dei servizi è fermo'] and '2 ore fa' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(s=40 * 60))
+    c, u = giro([Z])
+    prova('55 l\'ultimo passo dei servizi di 40 minuti fa: ancora niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(s=45 * 60, es='in corso'))
+    c, u = giro([Z])
+    prova('55 un passo dei servizi in corso da 45 minuti: «fermo a metà»', titoli() == ['Centrale: il controllo dei servizi è fermo a metà'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(s=60, es='in corso'))
+    c, u = giro([Z])
+    prova('55 un passo dei servizi in corso da un minuto: niente', not AVVISI, (AVVISI, u))
+    azzera(); centrale(fonti=fonti(es='caduto'))
+    c, u = giro([Z])
+    prova('55 l\'ultimo passo dei servizi caduto: «non finisce»', titoli() == ['Centrale: il controllo dei servizi non finisce'] and 'morto a metà' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(es='errori'))
+    c, u = giro([Z])
+    prova('55 l\'ultimo passo dei servizi con errori: «non finisce»', titoli() == ['Centrale: il controllo dei servizi non finisce'] and 'errori della Centrale' in AVVISI[0]['body'], (AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=None, s=None), accesa=3 * 60)
+    c, u = giro([Z])
+    prova('56 accesa da 3 minuti, senza giro né passo: non si giudica, nessun avviso', c == 0 and not AVVISI, (c, AVVISI, u))
+    azzera(); centrale(fonti=fonti(g=None, s=None), accesa=15 * 60)
+    c, u = giro([Z])
+    prova('56 accesa da 15 minuti e ancora niente: due avvisi', len(AVVISI) == 2, (AVVISI, u))
+    azzera(); centrale(fonti={'giro': {'partito': 'stamattina', 'finito': None, 'esito': 'finito', 'ferme': 0}, 'servizi': {'partito': 12, 'esito': 'finito'}})
+    c, u = giro([Z])
+    prova('57 un\'ora che non si legge: «non si legge», e la vedetta non cade',
+          c == 0 and sorted(titoli()) == ['Centrale: il controllo dei servizi non si legge', 'Centrale: il giro degli Aggiornamenti non si legge'], (c, AVVISI, u))
+    azzera(); centrale(esito='errori', posta=posta(ferma='errore'), fonti=fonti(eg='errori', es='errori'))
+    c, u = giro([Z])
+    prova('57 il giro della notte, la posta e gli Aggiornamenti insieme: quattro avvisi', len(AVVISI) == 4, (AVVISI, u))
+    azzera(); centrale(fonti=fonti()); a = avviso('fonti', 'z', creato=6 * 3600, aggiornato=5 * 3600)
+    giro([Z])
+    prova('57 il giro delle fonti di nuovo a posto: l\'avviso scrive «a posto» e aspetta le 4 ore', a['state'] == 'open' and 'a-posto' in a['body'], a)
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # I morsi: ogni rottura si scrive in una copia di vedetta.py, le prove girano su quella e il caso indicato deve diventare
@@ -568,10 +657,24 @@ MORSI = [
     ('in corso va sempre bene', '        if da < GIRO_IN_CORSO: return {}, {\'giro\'}', '        return {}, {\'giro\'}', '37 '),
     ('nessun giro va bene', "    if not isinstance(g, dict):\n        return {'giro': ('il giro della notte non è mai partito'", "    if False:\n        return {'giro': ('il giro della notte non è mai partito'", '35 '),
     ('la posta non si guarda', 'giro_della_notte(stato), posta_della_centrale(stato)', 'giro_della_notte(stato), ({}, set())', '42 '),
-    ('il giro e la posta: uno solo', 'return {**p, **pp}', 'return {**pp, **p} if not p or not pp else p', '49 '),
-    ('la Centrale di prima si giudica', "if 'posta' not in stato: return {}, set()", "if 'posta' not in stato: return {}, {'posta'}", '41 '),
+    ('il giro e la posta: uno solo', 'return {**p, **pp, **pa}', 'return {**pp, **p, **pa} if not p or not pp else {**p, **pa}', '49 '),
+    ('la Centrale di prima si giudica', "if 'posta' not in stato or appena_accesa(stato): return {}, set()", "if 'posta' not in stato: return {}, {'posta'}\n    if appena_accesa(stato): return {}, set()", '41 '),
     ('appena accesa si giudica', '(adesso() - accesa).total_seconds() < POSTA_GRAZIA', '(adesso() - accesa).total_seconds() < 0', '43 '),
-    ('accesa da poco non si giudica mai', 'if accesa is not None and (adesso()', 'if (adesso()', '43 '),
+    ('accesa da poco non si giudica mai', 'return accesa is not None and (adesso()', 'return (adesso()', '43 '),
+    ('gli Aggiornamenti non si guardano', 'posta_della_centrale(stato), aggiornamenti_della_centrale(stato)', 'posta_della_centrale(stato), ({}, set())', '51 '),
+    ('la Centrale di prima si giudica (Aggiornamenti)', "if 'fonti' not in stato or appena_accesa(stato): return {}, set()", "if 'fonti' not in stato: return {}, {'fonti', 'servizi'}\n    if appena_accesa(stato): return {}, set()", '50 '),
+    ('appena accesa si giudica (Aggiornamenti)', "if 'fonti' not in stato or appena_accesa(stato):", "if 'fonti' not in stato:", '56 '),
+    ('un giro solo fra fonti e servizi', "        if t: problemi[chiave] = t", "        if t and not problemi: problemi[chiave] = t", '51 '),
+    ('il giro delle fonti vecchio non conta', '    if da > FONTI_VECCHIO:', '    if False:', '54 '),
+    ('il giro delle fonti in corso va sempre bene', '        if da < FONTI_IN_CORSO: return None', '        return None', '53 '),
+    ('il giro a mano conta come quello dell\'orologio', "    if g.get('come') == 'a mano' and esito in", "    if False and esito in", '52 '),
+    ('il giro delle fonti caduto va bene', "    if esito == 'caduto':\n        return ('il giro degli Aggiornamenti", "    if esito == 'cadutissimo':\n        return ('il giro degli Aggiornamenti", '52 '),
+    ('nessun giro delle fonti va bene', "        return ('il giro degli Aggiornamenti non è mai partito'", "        return None\n        return ('il giro degli Aggiornamenti non è mai partito'", '51 '),
+    ('i servizi fermi non contano', '    if da > SERVIZI_FERMI:', '    if False:', '55 '),
+    ('i servizi in corso vanno sempre bene', '        if da < SERVIZI_IN_CORSO: return None', '        return None', '55 '),
+    ('il passo dei servizi caduto va bene', "    if esito in come:", "    if esito == 'errori':", '55 '),
+    ('un\'ora che non si legge fa cadere la vedetta (Aggiornamenti)', "    try: p = momento(l.get('partito'))\n    except (TypeError, ValueError, AttributeError): p = None",
+     "    p = momento(l.get('partito'))", '57 '),
     ('il passo vecchio non conta', '    if da > POSTA_FERMA:', '    if False:', '42 '),
     ('l\'errore della posta non conta', "    elif ferma == 'errore':", "    elif ferma == 'errorissimo':", '44 '),
     ('4 tentativi non partiti non bastano', 'fallite >= POSTA_FALLITE', 'fallite > POSTA_FALLITE', '45 '),

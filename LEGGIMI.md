@@ -44,6 +44,15 @@ stato della posta che non si legge. La posta spenta (nessun destinatario) non è
 l'accensione della Centrale (`accesa_il` in `/stato`) la posta non si giudica, e nemmeno con la Centrale di prima, che la
 posta non la dice.
 
+Dal 16/12/26 `/stato` dice anche **gli Aggiornamenti della Centrale**: l'ultimo giro delle fonti (le falle e le notizie di
+quello che usiamo, ogni mattina alle 6) e l'ultimo passo del controllo dei servizi (GitHub, Stripe, PayPal, Brevo, Google,
+jsDelivr e il VPS, ogni 15 minuti). È un avviso (di notte aspetta le 8): il giro mai partito, fermo a metà da più di
+un'ora, interrotto, caduto, finito con errori della Centrale, o più vecchio di 26 ore; il controllo dei servizi mai partito,
+fermo da più di un'ora, fermo a metà da più di mezz'ora, o che non finisce (interrotto, caduto, con errori). Un giro
+lanciato a mano da Dudu e fermato, o finito con errori, non è un guasto dell'orologio: per quello conta solo che non sia
+vecchio. Come per la posta, nei primi 10 minuti dopo l'accensione non si giudicano, e nemmeno con la Centrale di prima. Le
+fonti che non rispondono non sono un avviso della vedetta: le dice già la Centrale, con le sue email.
+
 ## Come arrivano gli avvisi
 
 Ogni problema è un avviso (una «issue» di questo repository): GitHub manda l'**email** a Marco, e la notifica sull'app
